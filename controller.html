@@ -46,32 +46,40 @@ button{font:700 18px "Courier New",monospace;color:#fff;border:0}
 (()=>{
 const $=id=>document.getElementById(id);
 let conn=null,peer=null,connected=false,slot=0,seq=0,last='',S={l:0,r:0,u:0,d:0,P:false,K:false,start:false};
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'},{urls:'turn:eu-0.turn.peerjs.com:3478',username:'peerjs',credential:'peerjsp'},{urls:'turn:us-0.turn.peerjs.com:3478',username:'peerjs',credential:'peerjsp'},{urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]};
 const hash=(location.hash||'').replace('#','');if(/^\d{4}$/.test(hash))$('code').value=hash;
-function fail(m){$('err').textContent=m;$('go').disabled=false;$('go').textContent='SAMBUNG'}
+const say=(m,bad)=>{$('err').style.color=bad?'#ff7a6a':'#cdbfa8';$('err').textContent=m};
+function fail(m){say(m,true);$('go').disabled=false;$('go').textContent='SAMBUNG'}
+function ice(){try{return conn&&conn.peerConnection?conn.peerConnection.iceConnectionState:'-'}catch(e){return '-'}}
 function join(){
-  $('err').textContent='';
+  say('');
   const code=$('code').value.trim();
-  if(!/^\d{4}$/.test(code)){$('err').textContent='Kode harus 4 angka';return}
-  if(!window.Peer){$('err').textContent='Gagal memuat PeerJS. Cek internet HP.';return}
+  if(!/^\d{4}$/.test(code)){say('Kode harus 4 angka',true);return}
+  if(!window.Peer){say('Gagal memuat PeerJS. Cek internet HP.',true);return}
   $('go').disabled=true;$('go').textContent='MENYAMBUNG...';
+  say('1/3 Menghubungi server...');
   try{if(peer)peer.destroy()}catch(e){}
-  peer=new Peer();
-  const to=setTimeout(()=>{if(!connected)fail('Tidak ada respons. Pastikan game sudah menekan Sambung HP dan kodenya benar.')},12000);
-  peer.on('error',e=>{clearTimeout(to);fail(e.type==='peer-unavailable'?'Kode tidak ditemukan. Buka dulu Sambung HP di game.':'Error: '+e.type)});
+  connected=false;conn=null;
+  peer=new Peer(undefined,{config:ICE});
+  const to=setTimeout(()=>{if(!connected)fail('Gagal membuka jalur ke game (status: '+ice()+'). Coba pindah jaringan HP (WiFi <-> data seluler) lalu ulangi.')},25000);
+  peer.on('error',e=>{clearTimeout(to);fail(e.type==='peer-unavailable'?'Kode tidak ditemukan. Klik Sambung HP di game dulu, lalu cek kodenya.':'Error: '+e.type)});
   peer.on('open',()=>{
+    say('2/3 Mencari game, kode '+code+'...');
     conn=peer.connect('jj-'+code,{serialization:'json'});
-    conn.on('open',()=>{clearTimeout(to)});
-    conn.on('data',m=>{
-      if(m&&m.err){fail('Sudah ada 2 HP terhubung');return}
-      if(m&&m.slot!==undefined){
-        connected=true;slot=m.slot;$('who').textContent='P'+(slot+1)+' terhubung';
-        $('conn').style.display='none';$('pad').style.display='block';
-        try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()}catch(e){}
-        try{screen.orientation.lock('landscape').catch(()=>{})}catch(e){}
-        push(true);
-      }
+    conn.on('open',()=>{
+      clearTimeout(to);connected=true;
+      $('who').textContent='menyambung...';
+      $('conn').style.display='none';$('pad').style.display='block';
+      try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()}catch(e){}
+      try{screen.orientation.lock('landscape').catch(()=>{})}catch(e){}
+      push(true);
     });
-    conn.on('close',lost);
+    conn.on('data',m=>{
+      if(m&&m.err){lost('Sudah ada 2 HP terhubung');return}
+      if(m&&m.slot!==undefined){slot=m.slot;$('who').textContent='P'+(slot+1)+' terhubung'}
+    });
+    conn.on('close',()=>lost('Koneksi terputus. Masukkan kode lagi.'));
+    conn.on('error',()=>{});
   });
 }
 $('go').onclick=join;
@@ -83,7 +91,7 @@ function push(force){
   last=k;
   try{conn.send({s:Object.assign({},S,{n:++seq})});$('st').style.background='#3f9d55'}catch(e){$('st').style.background='#c4262b'}
 }
-function lost(){if(!connected)return;connected=false;$('pad').style.display='none';$('conn').style.display='flex';fail('Koneksi terputus. Masukkan kode lagi.')}
+function lost(m){connected=false;$('pad').style.display='none';$('conn').style.display='flex';fail(m||'Koneksi terputus.')}
 setInterval(()=>push(true),700);
 const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(12)}catch(e){}};
 function hold(el,key){

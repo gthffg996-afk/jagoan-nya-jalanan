@@ -649,7 +649,8 @@ const demo=CH.map((c,i)=>mkF(i===1?1:0,c,false));demo[0].x=92;demo[1].x=292;
 
 /* ---------- HP sebagai controller (PeerJS, tanpa server sendiri) ---------- */
 const CTRL_URL=/^https?:/.test(location.protocol)?new URL('controller.html',location.href).href:'(upload game + controller.html ke hosting dulu, lihat BACA-DULU.txt)';
-const phone=[null,null],phoneSeen=[0,0],phoneN=[0,0],phoneConn=[null,null];
+const phone=[null,null],phoneSeen=[0,0],phoneN=[0,0],phoneConn=[null,null],phoneRes=[null,null];
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'},{urls:'turn:eu-0.turn.peerjs.com:3478',username:'peerjs',credential:'peerjsp'},{urls:'turn:us-0.turn.peerjs.com:3478',username:'peerjs',credential:'peerjsp'},{urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]};
 let hpPeer=null,hpCode='',hpState='mati',hpClose=0;
 function phoneAlive(n){return phone[n]&&Date.now()-phoneSeen[n]<4000?phone[n]:null}
 const hpEl=document.createElement('div');hpEl.id='hp';
@@ -659,8 +660,8 @@ const hpBtn=document.getElementById('hpbtn');
 document.getElementById('hpurl').textContent=CTRL_URL;document.getElementById('hpurl').href=/^https?:/.test(CTRL_URL)?CTRL_URL:'#';
 function updHp(){
   document.getElementById('hpcode').textContent=hpState==='siap'?hpCode:'....';
-  const n=(phoneConn[0]?1:0)+(phoneConn[1]?1:0);
-  let t=hpState==='siap'?(n?'HP terhubung: '+[0,1].filter(i=>phoneConn[i]).map(i=>'P'+(i+1)).join(', ')+' ✓':'Menunggu HP...'):hpState==='menghubungkan'?'Menghubungkan ke internet...':'Gagal ('+hpState+'). Cek internet lalu coba lagi.';
+  const n=(phoneConn[0]?1:0)+(phoneConn[1]?1:0),pend=(phoneRes[0]&&!phoneConn[0]?1:0)+(phoneRes[1]&&!phoneConn[1]?1:0);
+  let t=hpState==='siap'?(n?'HP terhubung: '+[0,1].filter(i=>phoneConn[i]).map(i=>'P'+(i+1)).join(', ')+' ✓':pend?'HP mencoba menyambung... (belum terbuka)':'Menunggu HP...'):hpState==='menghubungkan'?'Menghubungkan ke internet...':'Gagal ('+hpState+'). Cek internet lalu coba lagi.';
   document.getElementById('hpst').textContent=t;
   hpBtn.textContent=n?'📱 HP terhubung: '+[0,1].filter(i=>phoneConn[i]).map(i=>'P'+(i+1)).join(', ')+' (H)':'📱 Sambung HP jadi controller (H)';
   hpBtn.classList.toggle('ok',n>0);
@@ -675,7 +676,7 @@ function startHP(){
 }
 function openPeer(){
   hpCode=String(1000+(Math.random()*9000|0));
-  const p=new Peer('jj-'+hpCode);hpPeer=p;
+  const p=new Peer('jj-'+hpCode,{config:ICE});hpPeer=p;
   p.on('open',()=>{hpState='siap';updHp()});
   p.on('error',e=>{
     if(e.type==='unavailable-id'){try{p.destroy()}catch(_){}hpPeer=null;openPeer();return}
@@ -684,17 +685,21 @@ function openPeer(){
   });
   p.on('disconnected',()=>{try{p.reconnect()}catch(_){}});
   p.on('connection',c=>{
-    const slot=!phoneConn[0]?0:!phoneConn[1]?1:-1;
-    if(slot<0){c.on('open',()=>{c.send({err:'penuh'});setTimeout(()=>c.close(),300)});return}
-    phoneConn[slot]=c;phoneN[slot]=0;phone[slot]=null;
-    c.on('open',()=>{c.send({slot});updHp();clearTimeout(hpClose);hpClose=setTimeout(()=>hpShow(false),1500)});
+    const slot=!phoneRes[0]?0:!phoneRes[1]?1:-1;
+    if(slot<0){const rej=()=>{try{c.send({err:'penuh'})}catch(_){}setTimeout(()=>{try{c.close()}catch(_){}},300)};if(c.open)rej();else c.on('open',rej);return}
+    phoneRes[slot]=c;phoneN[slot]=0;phone[slot]=null;updHp();
+    const up=()=>{phoneConn[slot]=c;try{c.send({slot})}catch(_){}updHp();clearTimeout(hpClose);hpClose=setTimeout(()=>hpShow(false),1500)};
+    if(c.open)up();else c.on('open',up);
     c.on('data',m=>{
       const s=m&&m.s;if(!s)return;
+      if(phoneConn[slot]!==c){phoneConn[slot]=c;updHp()}
+      if(!c.ack){c.ack=1;try{c.send({slot})}catch(_){}}
       const n=s.n|0;if(n<phoneN[slot]&&phoneN[slot]-n<1000)return;
       phoneN[slot]=n;phone[slot]=s;phoneSeen[slot]=Date.now();
     });
-    const gone=()=>{if(phoneConn[slot]===c){phoneConn[slot]=null;phone[slot]=null;updHp()}};
+    const gone=()=>{if(phoneRes[slot]===c)phoneRes[slot]=null;if(phoneConn[slot]===c){phoneConn[slot]=null;phone[slot]=null}updHp()};
     c.on('close',gone);c.on('error',gone);
+    setTimeout(()=>{if(!phoneConn[slot]&&phoneRes[slot]===c){phoneRes[slot]=null;updHp()}},25000);
   });
 }
 hpBtn.onclick=()=>hpShow(!hpEl.classList.contains('on'));
